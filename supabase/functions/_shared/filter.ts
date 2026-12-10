@@ -16,14 +16,14 @@ const BLOCKED_PHRASES = [
   'kill yourself', 'kill urself', 'kys', 'go die', 'hope you die',
 ];
 
-const LEET = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's', '!': 'i' };
+const LEET: Record<string, string> = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's', '!': 'i' };
 
-function normalize(text) {
+function normalize(text: string): string {
   return text
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
-    .replace(/[013457@$!]/g, (c) => LEET[c] || c)
+    .replace(/[013457@$!]/g, (c: string) => LEET[c] || c)
     .replace(/(.)\1{2,}/g, '$1$1');
 }
 
@@ -33,11 +33,11 @@ const PHONE = /(?:\+?\d[\s().-]*){8,}/;
 const HANDLE = /(?:^|\s)@[a-z0-9_.]{2,}/i;
 const CONTACT_WORDS = /\b(?:instagram|insta|snapchat|snap|telegram|whatsapp|discord|tiktok|wechat|kik)\b\s*[:@-]/i;
 
-export function countWords(text) {
+export function countWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
-export function checkText(raw) {
+export function checkText(raw: unknown): { ok: true; text: string } | { ok: false; message: string } {
   if (typeof raw !== 'string') return { ok: false, message: 'There is nothing written yet.' };
   const text = raw.replace(/\r\n/g, '\n').replace(/\n{4,}/g, '\n\n\n').trim();
   if (!text) return { ok: false, message: 'There is nothing written yet.' };

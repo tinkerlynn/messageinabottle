@@ -34,3 +34,8 @@ npm-debug.log*
 data/
 *.db
 *.db-*
+
+# Supabase local state
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env

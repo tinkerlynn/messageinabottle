@@ -4,8 +4,8 @@
     {
       "name": "messageinabottle",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["--watch", "server/index.js"],
-      "port": 3000
+      "runtimeArgs": ["scripts/serve.mjs"],
+      "port": 5173
     }
   ]
 }

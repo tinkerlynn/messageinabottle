@@ -702,3 +702,5 @@ body:not(.ready) #bottles { opacity: 0; }
   .sea-bottle .drift, .sea-bottle .bob, .sea-bottle .ripple, .big-bottle { animation: none !important; }
   .writer-stage.casting .cast-bottle { animation: none !important; opacity: 0; }
 }
+
+.sent-message { margin: 0 0 6px; line-height: 1.5; }

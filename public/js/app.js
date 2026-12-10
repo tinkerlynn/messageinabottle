@@ -1,4 +1,5 @@
 import { api, beacon, countWords, localDay, TZ } from './api.js';
+import { signIn, signOut, setSession, requestPasswordReset, updatePassword, consumeEmailLink } from './auth.js';
 import { paintScene, layoutSea, centredBottle, miniBottle, el } from './scene.js';
 import { startAudio, setMuted, isMuted, corkPop } from './audio.js';
 
@@ -16,6 +17,7 @@ const state = {
   decided: false,  // whether they chose keep or return
   busy: false,
   afterAuth: null, // what to do once signed in (e.g. keep the bottle)
+  authContext: 'default',
 };
 
 // ---------- small helpers ----------
@@ -189,7 +191,7 @@ const svg = $('#scene');
 
 async function loadSea() {
   try {
-    const { bottles } = await api('/api/sea');
+    const { bottles } = await api('/sea');
     state.sea = bottles;
   } catch {
     state.sea = [];
@@ -216,7 +218,7 @@ async function pickBottle(bottle, node) {
   state.busy = true;
   node.classList.add('lifting');
   try {
-    const { bottle: b } = await api(`/api/bottles/${bottle.id}/fish`, { method: 'POST' });
+    const { bottle: b } = await api(`/bottles/${bottle.id}/fish`, { method: 'POST' });
     markUsed('opened');
     await wait(900);
     openReader(b);
@@ -320,7 +322,7 @@ async function keepBottle() {
     return;
   }
   try {
-    await api(`/api/bottles/${b.id}/keep`, { method: 'POST' });
+    await api(`/bottles/${b.id}/keep`, { method: 'POST' });
     state.decided = true;
     leaveReader();
     toast('Kept. It’s waiting on your shelf.');
@@ -337,7 +339,7 @@ function returnBottle() {
   const b = state.reading;
   if (!b) return;
   state.decided = true;
-  api(`/api/bottles/${b.id}/return`, { method: 'POST' }).catch(() => {});
+  api(`/bottles/${b.id}/return`, { method: 'POST' }).catch(() => {});
   leaveReader();
   toast('Returned to the sea, for someone else to find.');
 }
@@ -362,7 +364,7 @@ $('#reply-form').addEventListener('submit', async (e) => {
   send.disabled = true;
   $('#reply-error').textContent = '';
   try {
-    const { bottle } = await api(`/api/bottles/${b.id}/reply`, { method: 'POST', body: { body: $('#reply-input').value } });
+    const { bottle } = await api(`/bottles/${b.id}/reply`, { method: 'POST', body: { body: $('#reply-input').value } });
     b.reply = bottle.reply;
     $('#reply-form').hidden = true;
     renderReaderReply();
@@ -379,7 +381,7 @@ $('#report-btn').addEventListener('click', async () => {
   const ok = await confirmBox('Report this letter? It will leave your hands, and you won’t be shown it again.', 'Report');
   if (!ok) return;
   try {
-    await api('/api/report', { method: 'POST', body: { type: 'bottle', id: b.id } });
+    await api('/report', { method: 'POST', body: { type: 'bottle', id: b.id } });
     state.decided = true;
     leaveReader();
     toast('Thank you. The letter has been reported.');
@@ -390,7 +392,7 @@ $('#report-btn').addEventListener('click', async () => {
 
 // If the page closes mid-read, the bottle goes back to sea.
 window.addEventListener('pagehide', () => {
-  if (state.reading && !state.decided) beacon(`/api/bottles/${state.reading.id}/return`);
+  if (state.reading && !state.decided) beacon(`/bottles/${state.reading.id}/return`);
 });
 
 // ---------- writing a bottle ----------
@@ -420,7 +422,7 @@ $('#writer-form').addEventListener('submit', async (e) => {
   cast.disabled = true;
   $('#writer-error').textContent = '';
   try {
-    const { style } = await api('/api/bottles', { method: 'POST', body: { body: text } });
+    const { style } = await api('/bottles', { method: 'POST', body: { body: text } });
     markUsed('wrote');
     const stage = $('#writer .writer-stage');
     const castSvg = $('#cast-bottle');
@@ -444,7 +446,6 @@ $('#writer-form').addEventListener('submit', async (e) => {
 // ---------- accounts ----------
 
 function fillCountries() {
-  const select = $('#country-select');
   const names = new Set();
   try {
     const dn = new Intl.DisplayNames(['en'], { type: 'region' });
@@ -463,40 +464,57 @@ function fillCountries() {
       }
     }
   } catch {
-    /* very old browser: free text below */
+    /* very old browser */
   }
   const sorted = [...names].sort((a, b) => a.localeCompare(b));
-  select.append(make('option', { value: '', text: 'Choose your country' }));
-  for (const n of sorted) select.append(make('option', { value: n, text: n }));
+  let guess = null;
   try {
     const region = new Intl.Locale(navigator.language).maximize().region;
-    const guess = region && new Intl.DisplayNames(['en'], { type: 'region' }).of(region);
-    if (guess && names.has(guess)) select.value = guess;
+    guess = region && new Intl.DisplayNames(['en'], { type: 'region' }).of(region);
   } catch {
     /* no guess */
   }
+  document.querySelectorAll('select[data-countries]').forEach((select) => {
+    select.append(make('option', { value: '', text: 'Choose your country' }));
+    for (const n of sorted) select.append(make('option', { value: n, text: n }));
+    if (guess && names.has(guess)) select.value = guess;
+  });
 }
 
 const CONTEXTS = {
   keep: 'To keep a bottle, you’ll need a little shelf of your own. We’ll hold this one for you while you sign up.',
   write: 'With a shelf, you can see where your bottles travel and read the replies they bring back.',
+  forgot: 'Tell us your email and we’ll send you a link to choose a new password.',
+  reset: 'Choose a new password for your shelf.',
+  profile: 'One last thing: where are you writing from? Others only ever see your city and country.',
   default: 'Keep the letters you find, and follow the ones you send.',
 };
 
-function showAuthMode(mode) {
-  $('#signup-form').hidden = mode !== 'signup';
-  $('#login-form').hidden = mode !== 'login';
-  $('#auth-title').textContent = mode === 'signup' ? 'A shelf of your own' : 'Welcome back';
-  const form = mode === 'signup' ? $('#signup-form') : $('#login-form');
-  form.querySelector('.form-error').textContent = '';
-  setTimeout(() => form.querySelector('input')?.focus(), 60);
+const MODES = {
+  signup: { form: '#signup-form', title: 'A shelf of your own' },
+  login: { form: '#login-form', title: 'Welcome back' },
+  forgot: { form: '#forgot-form', title: 'Forgotten your password?' },
+  reset: { form: '#reset-form', title: 'A new password' },
+  profile: { form: '#profile-form', title: 'Where are you writing from?' },
+  sent: { form: '#sent-panel', title: 'Check your email' },
+};
+
+function showAuthMode(mode, context) {
+  for (const [name, m] of Object.entries(MODES)) $(m.form).hidden = name !== mode;
+  $('#auth-title').textContent = MODES[mode].title;
+  if (context || mode in CONTEXTS) $('#auth-context').textContent = CONTEXTS[context || mode] || CONTEXTS.default;
+  $('#auth-context').hidden = mode === 'sent';
+  const form = $(MODES[mode].form);
+  const err = form.querySelector('.form-error');
+  if (err) err.textContent = '';
+  setTimeout(() => form.querySelector('input, button')?.focus(), 60);
 }
 
 function openAuth(mode, { context = 'default', then = null } = {}) {
   state.afterAuth = then;
-  $('#auth-context').textContent = CONTEXTS[context] || CONTEXTS.default;
+  state.authContext = context;
   openOverlay('auth');
-  showAuthMode(mode);
+  showAuthMode(mode, context);
 }
 
 closers.auth = () => {
@@ -504,59 +522,99 @@ closers.auth = () => {
   closeOverlay('auth');
 };
 
-document.querySelectorAll('[data-switch]').forEach((b) => b.addEventListener('click', () => showAuthMode(b.dataset.switch)));
+document.querySelectorAll('[data-switch]').forEach((b) =>
+  b.addEventListener('click', () => showAuthMode(b.dataset.switch, b.dataset.switch === 'signup' ? state.authContext : null)));
 
-async function afterSignIn(user, greeting) {
-  state.user = user;
+function showSent(message) {
+  $('#sent-message').textContent = message;
+  showAuthMode('sent');
+}
+
+async function afterSignIn(greeting) {
   await refreshMe();
   closeOverlay('auth');
-  renderAuthUI();
   const then = state.afterAuth;
   state.afterAuth = null;
   if (then) await then();
-  else toast(greeting);
+  else if (greeting) toast(greeting);
 }
 
-$('#signup-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = e.currentTarget;
-  const err = f.querySelector('.form-error');
-  const data = Object.fromEntries(new FormData(f));
-  if (!f.email.checkValidity()) return void (err.textContent = 'Please enter a valid email.');
-  if (data.password.length < 8) return void (err.textContent = 'Passwords need at least 8 characters.');
-  if (!data.city.trim()) return void (err.textContent = 'Please enter your city.');
-  if (!data.country) return void (err.textContent = 'Please choose your country.');
-  const btn = f.querySelector('[type=submit]');
-  btn.disabled = true;
-  err.textContent = '';
-  try {
-    const { user } = await api('/api/signup', { method: 'POST', body: { ...data, tz: TZ } });
-    f.reset();
-    await afterSignIn(user, 'Welcome. Your shelf is ready.');
-  } catch (e2) {
-    err.textContent = e2.message;
-  } finally {
-    btn.disabled = false;
+/** Wraps a form submit with validation, a busy button and error display. */
+function onSubmit(selector, handler) {
+  $(selector).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    const err = f.querySelector('.form-error');
+    const btn = f.querySelector('[type=submit]');
+    btn.disabled = true;
+    err.textContent = '';
+    try {
+      await handler(f, Object.fromEntries(new FormData(f)), (msg) => {
+        throw Object.assign(new Error(msg), { user: true });
+      });
+    } catch (e2) {
+      err.textContent = e2.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+onSubmit('#signup-form', async (f, data, invalid) => {
+  if (!f.email.checkValidity() || !data.email) invalid('Please enter a valid email.');
+  if (data.password.length < 8) invalid('Passwords need at least 8 characters.');
+  if (!data.city.trim()) invalid('Please enter your city.');
+  if (!data.country) invalid('Please choose your country.');
+  const keeping = state.authContext === 'keep' && state.reading ? state.reading.id : null;
+  const res = await api('/signup', {
+    method: 'POST',
+    body: { ...data, tz: TZ, pendingBottle: keeping, redirectTo: `${location.origin}/` },
+  });
+  f.reset();
+  if (res.session) {
+    setSession(res.session);
+    await afterSignIn('Welcome. Your shelf is ready.');
+    return;
+  }
+  // Email confirmation is on: the bottle waits for them.
+  state.afterAuth = null;
+  showSent(keeping
+    ? `We’ve sent a link to ${data.email}. Open it to finish making your shelf. We’ll keep this bottle safe for you for two days, and it will be waiting on your shelf.`
+    : `We’ve sent a link to ${data.email}. Open it to finish making your shelf.`);
+  if (keeping) {
+    state.decided = true;
+    state.reading = null;
+    closeOverlay('reader');
   }
 });
 
-$('#login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = e.currentTarget;
-  const err = f.querySelector('.form-error');
-  const data = Object.fromEntries(new FormData(f));
-  const btn = f.querySelector('[type=submit]');
-  btn.disabled = true;
-  err.textContent = '';
-  try {
-    const { user } = await api('/api/login', { method: 'POST', body: { ...data, tz: TZ } });
-    f.reset();
-    await afterSignIn(user, 'Welcome back to the shore.');
-  } catch (e2) {
-    err.textContent = e2.message;
-  } finally {
-    btn.disabled = false;
-  }
+onSubmit('#login-form', async (f, data, invalid) => {
+  if (!data.email || !data.password) invalid('Please enter your email and password.');
+  await signIn(data.email, data.password);
+  api('/timezone', { method: 'POST', body: { tz: TZ } }).catch(() => {});
+  f.reset();
+  await afterSignIn('Welcome back to the shore.');
+});
+
+onSubmit('#forgot-form', async (f, data, invalid) => {
+  if (!f.email.checkValidity() || !data.email) invalid('Please enter a valid email.');
+  await requestPasswordReset(data.email);
+  f.reset();
+  showSent('If that email has a shelf, a link to choose a new password is on its way.');
+});
+
+onSubmit('#reset-form', async (f, data, invalid) => {
+  if (data.password.length < 8) invalid('Passwords need at least 8 characters.');
+  await updatePassword(data.password);
+  f.reset();
+  await afterSignIn('Your new password is saved.');
+});
+
+onSubmit('#profile-form', async (f, data, invalid) => {
+  if (!data.city.trim()) invalid('Please enter your city.');
+  if (!data.country) invalid('Please choose your country.');
+  await api('/profile', { method: 'POST', body: { ...data, tz: TZ } });
+  await afterSignIn('Your shelf is ready.');
 });
 
 function renderAuthUI() {
@@ -570,9 +628,11 @@ $('#signin-btn').addEventListener('click', () => openAuth('login'));
 
 async function refreshMe() {
   try {
-    const me = await api('/api/me');
-    state.user = me.user;
+    const me = await api('/me');
+    state.user = me.user && me.user.city ? me.user : null;
     state.server = { opened: me.usage.opened, wrote: me.usage.wrote };
+    if (me.needsProfile && !stack.some((s) => s.ov.id === 'auth')) openAuth('profile', { context: 'profile' });
+    if (me.justKept) toast('The bottle you found is waiting on your shelf.');
   } catch {
     /* offline: keep what we have */
   }
@@ -628,7 +688,7 @@ function replyForm(bottleId, onSent) {
     send.disabled = true;
     error.textContent = '';
     try {
-      const { bottle } = await api(`/api/bottles/${bottleId}/reply`, { method: 'POST', body: { body: textarea.value } });
+      const { bottle } = await api(`/bottles/${bottleId}/reply`, { method: 'POST', body: { body: textarea.value } });
       onSent(bottle.reply);
       toast('Your reply is on its way across the water.');
     } catch (err) {
@@ -646,7 +706,7 @@ function letterBlock(body) {
 async function loadCollected() {
   const panel = $('#panel-collected');
   try {
-    const { bottles } = await api('/api/shelf/collected');
+    const { bottles } = await api('/shelf/collected');
     panel.replaceChildren();
     if (!bottles.length) {
       panel.append(make('p', { class: 'empty', text: 'Nothing here yet. Bottles you keep will rest on this shelf.' }));
@@ -691,7 +751,7 @@ function collectedCard(b) {
   letGo.addEventListener('click', async () => {
     if (!(await confirmBox('Let this bottle drift back out to sea? Someone else may find it.', 'Let go'))) return;
     try {
-      await api(`/api/bottles/${b.id}/return`, { method: 'POST' });
+      await api(`/bottles/${b.id}/return`, { method: 'POST' });
       card.classList.add('leaving');
       setTimeout(() => {
         card.remove();
@@ -707,7 +767,7 @@ function collectedCard(b) {
   report.addEventListener('click', async () => {
     if (!(await confirmBox('Report this letter? It will leave your shelf.', 'Report'))) return;
     try {
-      await api('/api/report', { method: 'POST', body: { type: 'bottle', id: b.id } });
+      await api('/report', { method: 'POST', body: { type: 'bottle', id: b.id } });
       card.remove();
       toast('Thank you. The letter has been reported.');
     } catch (err) {
@@ -725,7 +785,7 @@ function collectedCard(b) {
 async function loadWritten() {
   const panel = $('#panel-written');
   try {
-    const { bottles } = await api('/api/shelf/written');
+    const { bottles } = await api('/shelf/written');
     panel.replaceChildren();
     if (!bottles.length) {
       panel.append(make('p', { class: 'empty', text: 'Bottles you send while signed in will be listed here, with everywhere they travel.' }));
@@ -761,7 +821,7 @@ function writtenCard(b) {
       report.addEventListener('click', async () => {
         if (!(await confirmBox('Report this reply? It will be hidden from your shelf.', 'Report'))) return;
         try {
-          await api('/api/report', { method: 'POST', body: { type: 'reply', id: r.id } });
+          await api('/report', { method: 'POST', body: { type: 'reply', id: r.id } });
           item.remove();
           toast('Thank you. The reply has been reported.');
         } catch (err) {
@@ -780,7 +840,7 @@ function writtenCard(b) {
 }
 
 $('#signout-btn').addEventListener('click', async () => {
-  await api('/api/logout', { method: 'POST' }).catch(() => {});
+  await signOut();
   state.user = null;
   closeOverlay('shelf');
   await refreshMe();
@@ -828,6 +888,10 @@ paintScene(svg);
 fillCountries();
 renderMute();
 renderToday();
+const link = consumeEmailLink();
 await refreshMe();
+if (link.error) toast('That link has expired or was already used. Please try again.');
+else if (link.type === 'recovery') openAuth('reset', { context: 'reset' });
+else if (link.type === 'signup' && state.user) toast('Your email is confirmed. Welcome to the shore.');
 await loadSea();
 document.body.classList.add('ready');

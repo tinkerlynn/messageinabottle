@@ -199,7 +199,7 @@
         <label>Email <input type="email" name="email" autocomplete="email" required></label>
         <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
         <label>City <input type="text" name="city" autocomplete="address-level2" maxlength="60" required></label>
-        <label>Country <select name="country" id="country-select" required></select></label>
+        <label>Country <select name="country" data-countries required></select></label>
         <p class="fine-print">Your email stays private. Others only ever see your city and country.</p>
         <p class="form-error" role="alert"></p>
         <button class="primary-btn" type="submit">Make my shelf</button>
@@ -211,8 +211,35 @@
         <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
         <p class="form-error" role="alert"></p>
         <button class="primary-btn" type="submit">Sign in</button>
+        <p class="switch"><button type="button" class="text-btn inline" data-switch="forgot">Forgot your password?</button></p>
         <p class="switch">New here? <button type="button" class="text-btn inline" data-switch="signup">Make a shelf</button></p>
       </form>
+
+      <form id="forgot-form" class="auth-form" novalidate hidden>
+        <label>Email <input type="email" name="email" autocomplete="email" required></label>
+        <p class="form-error" role="alert"></p>
+        <button class="primary-btn" type="submit">Send me a reset link</button>
+        <p class="switch"><button type="button" class="text-btn inline" data-switch="login">Back to sign in</button></p>
+      </form>
+
+      <form id="reset-form" class="auth-form" novalidate hidden>
+        <label>New password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+        <p class="form-error" role="alert"></p>
+        <button class="primary-btn" type="submit">Save new password</button>
+      </form>
+
+      <form id="profile-form" class="auth-form" novalidate hidden>
+        <label>City <input type="text" name="city" autocomplete="address-level2" maxlength="60" required></label>
+        <label>Country <select name="country" data-countries required></select></label>
+        <p class="fine-print">Others only ever see your city and country.</p>
+        <p class="form-error" role="alert"></p>
+        <button class="primary-btn" type="submit">Save</button>
+      </form>
+
+      <div id="sent-panel" class="auth-form" hidden>
+        <p class="sent-message" id="sent-message" aria-live="polite"></p>
+        <button class="primary-btn" type="button" data-close>Back to the shore</button>
+      </div>
     </section>
   </div>
 
