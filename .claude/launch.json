@@ -4,7 +4,10 @@
     {
       "name": "messageinabottle",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["scripts/serve.mjs"],
+      "runtimeArgs": [
+        "--env-file-if-exists=.env",
+        "scripts/serve.mjs"
+      ],
       "port": 5173
     }
   ]

@@ -1,88 +1,154 @@
-// Sign-in, sign-out and password reset, using Supabase Auth's REST API
-// directly so there's no third-party script to load.
+// Sessions. Every browser gets an anonymous Supabase user on its first
+// visit, so there's nothing to sign up for. The refresh token lives in a
+// long-lived httpOnly cookie kept by /api/session; the short-lived access
+// token stays in memory. Google can be added later to keep the shelf safe.
 
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, TURNSTILE_SITE_KEY } from './config.js';
 
-const KEY = 'mib_session';
-let session = load();
+let session = null; // { access_token, expires_at }
+let whereToken = null;
 let refreshing = null;
 
-function load() {
-  try {
-    return JSON.parse(localStorage.getItem(KEY));
-  } catch {
-    return null;
-  }
-}
+const MERGE_KEY = 'mib_merge';
+const OAUTH_KEY = 'mib_oauth';
 
-function save(s) {
-  session = s;
-  if (s) localStorage.setItem(KEY, JSON.stringify(s));
-  else localStorage.removeItem(KEY);
-}
+export const whereHeader = () => whereToken;
 
-function friendly(data) {
-  const m = String(data.msg || data.error_description || data.message || '');
-  if (/invalid login|invalid credentials/i.test(m)) return 'That email and password don’t match.';
-  if (/not confirmed/i.test(m)) return 'Please confirm your email first. Look for a link from us in your inbox.';
-  if (/rate limit|too many/i.test(m)) return 'Too many tries. Please wait a few minutes.';
-  if (/should be different/i.test(m)) return 'Please choose a password you haven’t used here before.';
-  if (/password/i.test(m)) return m;
-  return 'Something went wrong. Please try again.';
-}
-
-async function gotrue(path, { method = 'POST', body, token } = {}) {
-  let res;
-  try {
-    res = await fetch(`${SUPABASE_URL}/auth/v1${path}`, {
-      method,
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new Error('The shore is out of reach right now. Please check your connection.');
-  }
+async function sessionApi(method, body, token) {
+  const res = await fetch('/api/session', {
+    method,
+    credentials: 'same-origin',
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(friendly(data));
+  if (data.where) whereToken = data.where.token;
+  if (!res.ok) throw new Error('The shore is out of reach right now. Please check your connection.');
   return data;
 }
 
 function fromTokens(d) {
   return {
     access_token: d.access_token,
-    refresh_token: d.refresh_token,
     expires_at: Number(d.expires_at) || Math.floor(Date.now() / 1000) + (Number(d.expires_in) || 3600),
   };
 }
 
-export const hasSession = () => Boolean(session);
-
-export function setSession(tokens) {
-  save(fromTokens(tokens));
+async function keep(tokens) {
+  await sessionApi('POST', { action: 'store', refresh_token: tokens.refresh_token });
+  session = fromTokens(tokens);
 }
 
-export async function signIn(email, password) {
-  const d = await gotrue('/token?grant_type=password', { body: { email: email.trim().toLowerCase(), password } });
-  save(fromTokens(d));
+// ---------- Turnstile ----------
+
+let turnstileLoaded = null;
+
+function loadTurnstile() {
+  turnstileLoaded ||= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    s.async = true;
+    s.onload = () => resolve(window.turnstile);
+    s.onerror = () => reject(new Error('We couldn’t check this browser. Please refresh the page.'));
+    document.head.append(s);
+  });
+  return turnstileLoaded;
 }
 
-export async function signOut() {
-  const token = session?.access_token;
-  save(null);
-  if (token) await gotrue('/logout', { token }).catch(() => {});
+/** A Turnstile token. Usually invisible; shows a box only if it must. */
+async function humanCheck() {
+  if (!TURNSTILE_SITE_KEY) return undefined;
+  const turnstile = await loadTurnstile();
+  const box = document.getElementById('turnstile');
+  box.hidden = false;
+  try {
+    return await new Promise((resolve, reject) => {
+      turnstile.render(box.querySelector('.turnstile-slot'), {
+        sitekey: TURNSTILE_SITE_KEY,
+        action: 'anonymous-signin',
+        appearance: 'interaction-only',
+        callback: resolve,
+        'error-callback': () => reject(new Error('We couldn’t check this browser. Please refresh the page.')),
+        'expired-callback': () => reject(new Error('That took a while. Please refresh the page.')),
+      });
+    });
+  } finally {
+    box.hidden = true;
+  }
 }
 
-/** A valid access token, refreshed when close to expiry, or null for guests. */
+async function signInAnonymously() {
+  const captcha = await humanCheck();
+  let res;
+  try {
+    res = await fetch(`${SUPABASE_URL}/auth/v1/signup`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: {}, ...(captcha ? { gotrue_meta_security: { captcha_token: captcha } } : {}) }),
+    });
+  } catch {
+    throw new Error('The shore is out of reach right now. Please check your connection.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    throw new Error(res.status === 429
+      ? 'Lots of new visitors from here just now. Please try again in a little while.'
+      : 'We couldn’t open your shelf just now. Please refresh the page.');
+  }
+  await keep(data);
+}
+
+// ---------- coming back from Google ----------
+
+/** Reads (and tidies away) what Supabase put in the URL after Google. */
+function readReturn() {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const query = new URLSearchParams(location.search);
+  const get = (k) => hash.get(k) || query.get(k);
+  const kind = sessionStorage.getItem(OAUTH_KEY);
+  if (!get('access_token') && !get('error')) return null;
+  sessionStorage.removeItem(OAUTH_KEY);
+  history.replaceState(null, '', location.pathname);
+  if (get('error')) return { kind, error: get('error_code') || get('error'), message: get('error_description') };
+  return {
+    kind,
+    tokens: {
+      access_token: get('access_token'),
+      refresh_token: get('refresh_token'),
+      expires_at: get('expires_at'),
+      expires_in: get('expires_in'),
+    },
+  };
+}
+
+/**
+ * Gets this browser a session, one way or another. Returns what happened
+ * on the way back from Google, if anything:
+ *   { kind: 'link' | 'signin', ok: true }  or  { kind, error, message }
+ */
+export async function startSession() {
+  const back = readReturn();
+  if (back?.tokens?.access_token && back.tokens.refresh_token) {
+    await keep(back.tokens);
+    return { kind: back.kind, ok: true };
+  }
+  const got = await sessionApi('GET');
+  if (got.session) session = got.session;
+  else await signInAnonymously();
+  return back;
+}
+
+/** A valid access token, refreshed through the cookie when close to expiry. */
 export async function accessToken() {
-  if (!session) return null;
-  if (session.expires_at * 1000 - Date.now() > 60_000) return session.access_token;
-  refreshing ||= gotrue('/token?grant_type=refresh_token', { body: { refresh_token: session.refresh_token } })
-    .then((d) => save(fromTokens(d)))
-    .catch(() => save(null))
+  if (session && session.expires_at * 1000 - Date.now() > 60_000) return session.access_token;
+  refreshing ||= sessionApi('GET')
+    .then(async (d) => {
+      if (d.session) session = d.session;
+      else await signInAnonymously();
+    })
     .finally(() => {
       refreshing = null;
     });
@@ -90,34 +156,43 @@ export async function accessToken() {
   return session?.access_token ?? null;
 }
 
-export async function requestPasswordReset(email) {
-  const to = encodeURIComponent(`${location.origin}/`);
-  await gotrue(`/recover?redirect_to=${to}`, { body: { email: email.trim().toLowerCase() } });
-}
+// ---------- Google ----------
 
-export async function updatePassword(password) {
+const home = () => `${location.origin}/`;
+
+/** Adds Google to this browser's anonymous user, keeping everything on it. */
+export async function linkGoogle() {
   const token = await accessToken();
-  if (!token) throw new Error('That reset link has expired. Please ask for a new one.');
-  await gotrue('/user', { method: 'PUT', body: { password }, token });
+  const url = `${SUPABASE_URL}/auth/v1/user/identities/authorize?provider=google&skip_http_redirect=true&redirect_to=${encodeURIComponent(home())}`;
+  const res = await fetch(url, { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.url) throw new Error('Google isn’t available just now. Please try again later.');
+  sessionStorage.setItem(OAUTH_KEY, 'link');
+  location.assign(data.url);
 }
 
-/**
- * Email links (confirm sign-up, reset password) land back here with tokens
- * in the URL hash. Store the session and tidy the address bar.
- */
-export function consumeEmailLink() {
-  if (!location.hash || location.hash.length < 2) return { type: null, error: null };
-  const h = new URLSearchParams(location.hash.slice(1));
-  const type = h.get('type');
-  const error = h.get('error_description');
-  if (h.get('access_token')) {
-    save(fromTokens({
-      access_token: h.get('access_token'),
-      refresh_token: h.get('refresh_token'),
-      expires_at: h.get('expires_at'),
-      expires_in: h.get('expires_in'),
-    }));
+/** Signs in to a Google account that already has a shelf. */
+export function signInWithGoogle() {
+  sessionStorage.setItem(OAUTH_KEY, 'signin');
+  location.assign(`${SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(home())}`);
+}
+
+export const saveMergeTicket = (ticket) => localStorage.setItem(MERGE_KEY, JSON.stringify({ ticket, at: Date.now() }));
+
+export function takeMergeTicket() {
+  const raw = localStorage.getItem(MERGE_KEY);
+  localStorage.removeItem(MERGE_KEY);
+  try {
+    const { ticket, at } = JSON.parse(raw);
+    return Date.now() - at < 60 * 60 * 1000 ? ticket : null;
+  } catch {
+    return null;
   }
-  history.replaceState(null, '', location.pathname + location.search);
-  return { type, error };
+}
+
+/** Forgets this browser's session. The next visit starts a fresh shelf. */
+export async function signOut() {
+  const token = session?.access_token;
+  session = null;
+  await sessionApi('POST', { action: 'signout' }, token).catch(() => {});
 }

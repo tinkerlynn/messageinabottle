@@ -5,95 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Message in a Bottle</title>
   <meta name="description" content="Send an anonymous letter out to sea, or fish one from the waves.">
-  <meta name="theme-color" content="#c9b6dc">
+  <meta name="theme-color" content="#f6f1e7">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400..600&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;1,400&display=swap">
   <link rel="stylesheet" href="/css/styles.css">
   <script type="module" src="/js/app.js"></script>
 </head>
 <body>
-  <svg id="scene" class="scene" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMax slice" aria-hidden="false" role="img" aria-labelledby="scene-label">
-    <title id="scene-label">A quiet shoreline at sunset. Bottles float on the sea.</title>
-    <defs>
-      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#a79bd0"/>
-        <stop offset="0.32" stop-color="#d9b2cf"/>
-        <stop offset="0.6" stop-color="#f4c4b4"/>
-        <stop offset="0.86" stop-color="#fcdcb0"/>
-        <stop offset="1" stop-color="#fde8c4"/>
-      </linearGradient>
-      <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#a7d6d0"/>
-        <stop offset="0.18" stop-color="#7cc2c0"/>
-        <stop offset="0.55" stop-color="#4aa3ab"/>
-        <stop offset="1" stop-color="#3b97a1"/>
-      </linearGradient>
-      <linearGradient id="sand" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#ead2b1"/>
-        <stop offset="1" stop-color="#f3e2c8"/>
-      </linearGradient>
-      <radialGradient id="sun-glow">
-        <stop offset="0" stop-color="#fff6dc" stop-opacity="0.95"/>
-        <stop offset="0.35" stop-color="#ffe4b0" stop-opacity="0.55"/>
-        <stop offset="1" stop-color="#ffd2a8" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="bottle-glow">
-        <stop offset="0" stop-color="#fff8e6" stop-opacity="0.85"/>
-        <stop offset="1" stop-color="#fff8e6" stop-opacity="0"/>
-      </radialGradient>
-      <filter id="paint" x="-5%" y="-5%" width="110%" height="110%">
-        <feTurbulence type="fractalNoise" baseFrequency="0.018" numOctaves="3" seed="7" result="noise"/>
-        <feDisplacementMap in="SourceGraphic" in2="noise" scale="14" xChannelSelector="R" yChannelSelector="G"/>
-      </filter>
-      <filter id="cloud" x="-20%" y="-40%" width="140%" height="180%">
-        <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="3" seed="3" result="noise"/>
-        <feDisplacementMap in="SourceGraphic" in2="noise" scale="40" xChannelSelector="R" yChannelSelector="G" result="d"/>
-        <feGaussianBlur in="d" stdDeviation="5"/>
-      </filter>
-      <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
-        <feGaussianBlur stdDeviation="6"/>
-      </filter>
-    </defs>
-
-    <rect width="1600" height="440" fill="url(#sky)"/>
-    <g id="clouds"></g>
-    <circle cx="940" cy="418" r="190" fill="url(#sun-glow)"/>
-    <circle cx="940" cy="414" r="40" fill="#fff4d8"/>
-
-    <rect y="418" width="1600" height="582" fill="url(#sea)"/>
-    <g id="sea-wash" filter="url(#paint)"></g>
-    <rect y="410" width="1600" height="22" fill="#fff3e2" opacity="0.4" filter="url(#soft)"/>
-    <g id="reflection"></g>
-    <g id="waves"></g>
-    <g id="boat"></g>
-
+  <svg id="scene" class="scene" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMax slice" role="img" aria-labelledby="scene-label">
+    <title id="scene-label">A quiet shoreline drawn in ink. Bottles float on the sea.</title>
+    <g id="sea-lines"></g>
     <g id="bottles"></g>
-
     <g id="shore"></g>
   </svg>
-  <div class="grain" aria-hidden="true"></div>
 
   <header class="topbar">
-    <h1 class="title">Message <em>in a</em> Bottle</h1>
-    <nav class="top-actions" aria-label="Account and sound">
-      <button id="shelf-btn" class="ghost-btn small" type="button" hidden>My shelf</button>
-      <button id="signin-btn" class="ghost-btn small" type="button">Sign in</button>
-      <button id="mute-btn" class="icon-btn" type="button" aria-pressed="false" aria-label="Mute sound">
-        <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-sound">
-          <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" fill="currentColor"/>
-          <path class="wave-a" d="M15 9.2c1.2 1.6 1.2 4 0 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-          <path class="wave-b" d="M17.6 7c2.4 2.9 2.4 7.1 0 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-          <path class="mute-x" d="M15.5 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-        </svg>
-      </button>
+    <h1 class="title">Message in a Bottle</h1>
+    <nav class="top-links" aria-label="Account and sound">
+      <button id="shelf-btn" class="link" type="button">Your shelf</button>
+      <button id="mute-btn" class="link" type="button" aria-pressed="false">Sound off</button>
     </nav>
   </header>
 
   <main class="shore-ui">
     <p class="hint" id="hint">Fish a bottle from the sea, or send one of your own.</p>
-    <button id="write-btn" class="primary-btn" type="button">Write a bottle</button>
+    <button id="write-btn" class="action" type="button">Write a bottle</button>
     <p class="today" id="today" aria-live="polite"></p>
   </main>
 
@@ -101,14 +39,14 @@
   <div id="reader" class="overlay" hidden>
     <div class="veil"></div>
     <section class="reader-stage" role="dialog" aria-modal="true" aria-label="A message in a bottle">
-      <button class="close-btn" type="button" data-close aria-label="Close and return the bottle to sea">&times;</button>
+      <button class="close-btn link" type="button" data-close aria-label="Close and return the bottle to sea">Close</button>
       <div class="bottle-stage" id="bottle-stage">
         <svg class="big-bottle" id="big-bottle" viewBox="-115 -62 230 124" aria-hidden="true"></svg>
-        <button id="uncork-btn" class="primary-btn" type="button">Pull the cork</button>
+        <button id="uncork-btn" class="action" type="button">Pull the cork</button>
       </div>
       <div class="scroll" id="scroll" hidden>
         <div class="rod" aria-hidden="true"></div>
-        <div class="paper" id="paper">
+        <div class="paper" id="paper" tabindex="-1">
           <div class="paper-inner">
             <p class="letter-date" id="letter-date"></p>
             <div class="letter-body" id="letter-body"></div>
@@ -121,20 +59,24 @@
               <textarea id="reply-input" rows="5" placeholder="Dear stranger&hellip;"></textarea>
               <div class="form-foot">
                 <span class="word-count" id="reply-count">0 / 200 words</span>
-                <button class="primary-btn small" type="submit" id="reply-send">Send reply</button>
               </div>
-              <p class="guest-note" data-guest-only>As a passing visitor, your reply will still reach them, but you won&rsquo;t have a shelf to look back on it.</p>
               <p class="form-error" id="reply-error" role="alert"></p>
+              <div class="form-actions">
+                <button class="action" type="submit" id="reply-send">Send reply</button>
+                <button class="link" type="button" id="reply-cancel">Cancel</button>
+              </div>
             </form>
           </div>
         </div>
         <div class="rod" aria-hidden="true"></div>
       </div>
       <div class="reader-actions" id="reader-actions" hidden>
-        <button id="keep-btn" class="primary-btn" type="button">Keep it</button>
-        <button id="return-btn" class="ghost-btn" type="button">Return it to sea</button>
-        <button id="reply-btn" class="ghost-btn" type="button">Reply</button>
-        <button id="report-btn" class="text-btn" type="button">Report</button>
+        <button id="keep-btn" class="action" type="button">Keep it</button>
+        <div class="minor-links">
+          <button id="return-btn" class="link" type="button">Return it to sea</button>
+          <button id="reply-btn" class="link" type="button">Reply</button>
+          <button id="report-btn" class="link" type="button">Report</button>
+        </div>
       </div>
     </section>
   </div>
@@ -143,19 +85,18 @@
   <div id="writer" class="overlay" hidden>
     <div class="veil"></div>
     <section class="writer-stage" role="dialog" aria-modal="true" aria-labelledby="writer-title">
-      <button class="close-btn" type="button" data-close aria-label="Close">&times;</button>
       <form id="writer-form" class="sheet paper-sheet">
+        <button class="close-btn link" type="button" data-close>Close</button>
         <h2 id="writer-title" class="sheet-title">A letter to someone, somewhere</h2>
         <label class="sr-only" for="letter-input">Your letter</label>
         <textarea id="letter-input" rows="11" placeholder="Dear stranger&hellip;"></textarea>
         <div class="form-foot">
           <span class="word-count" id="letter-count">0 / 200 words</span>
         </div>
-        <p class="guest-note" data-guest-only>You&rsquo;re writing as a passing visitor. Your bottle will still find someone, but you won&rsquo;t have a shelf to see where it travels or read replies. <button type="button" class="text-btn inline" id="writer-signup">Make a shelf first</button></p>
         <p class="form-error" id="writer-error" role="alert"></p>
-        <div class="writer-actions">
-          <button id="cast-btn" class="primary-btn" type="submit">Cast it to sea</button>
-          <button class="ghost-btn" type="button" data-close>Not now</button>
+        <div class="form-actions">
+          <button id="cast-btn" class="action" type="submit">Cast it to sea</button>
+          <button class="link" type="button" data-close>Not now</button>
         </div>
       </form>
       <svg class="cast-bottle" id="cast-bottle" viewBox="-60 -100 120 200" aria-hidden="true"></svg>
@@ -169,9 +110,9 @@
       <header class="shelf-head">
         <div>
           <h2 id="shelf-title">Your shelf</h2>
-          <p class="shelf-where" id="shelf-where"></p>
+          <p class="shelf-where"><span id="shelf-where"></span> <button type="button" class="link inline" id="hide-city-btn" hidden>Hide my city</button></p>
         </div>
-        <button class="close-btn" type="button" data-close aria-label="Close shelf">&times;</button>
+        <button class="close-btn link" type="button" data-close>Close</button>
       </header>
       <div class="tabs" role="tablist" aria-label="Shelves">
         <button role="tab" type="button" id="tab-collected" aria-selected="true" aria-controls="panel-collected">Collected</button>
@@ -182,63 +123,21 @@
         <div id="panel-written" role="tabpanel" aria-labelledby="tab-written" hidden></div>
       </div>
       <footer class="shelf-foot">
-        <button id="signout-btn" class="text-btn" type="button">Sign out</button>
+        <p class="account-note" id="account-note"></p>
+        <button id="google-btn" class="link" type="button" hidden>Continue with Google</button>
+        <button id="signout-btn" class="link" type="button" hidden>Sign out</button>
       </footer>
     </section>
   </div>
 
-  <!-- Sign up / sign in -->
-  <div id="auth" class="overlay" hidden>
+  <!-- How you'll appear to others, shown before the first bottle -->
+  <div id="place" class="overlay" hidden>
     <div class="veil" data-close></div>
-    <section class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-      <button class="close-btn" type="button" data-close aria-label="Close">&times;</button>
-      <h2 id="auth-title">A shelf of your own</h2>
-      <p class="auth-context" id="auth-context"></p>
-
-      <form id="signup-form" class="auth-form" novalidate>
-        <label>Email <input type="email" name="email" autocomplete="email" required></label>
-        <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
-        <label>City <input type="text" name="city" autocomplete="address-level2" maxlength="60" required></label>
-        <label>Country <select name="country" data-countries required></select></label>
-        <p class="fine-print">Your email stays private. Others only ever see your city and country.</p>
-        <p class="form-error" role="alert"></p>
-        <button class="primary-btn" type="submit">Make my shelf</button>
-        <p class="switch">Already have a shelf? <button type="button" class="text-btn inline" data-switch="login">Sign in</button></p>
-      </form>
-
-      <form id="login-form" class="auth-form" novalidate hidden>
-        <label>Email <input type="email" name="email" autocomplete="email" required></label>
-        <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-        <p class="form-error" role="alert"></p>
-        <button class="primary-btn" type="submit">Sign in</button>
-        <p class="switch"><button type="button" class="text-btn inline" data-switch="forgot">Forgot your password?</button></p>
-        <p class="switch">New here? <button type="button" class="text-btn inline" data-switch="signup">Make a shelf</button></p>
-      </form>
-
-      <form id="forgot-form" class="auth-form" novalidate hidden>
-        <label>Email <input type="email" name="email" autocomplete="email" required></label>
-        <p class="form-error" role="alert"></p>
-        <button class="primary-btn" type="submit">Send me a reset link</button>
-        <p class="switch"><button type="button" class="text-btn inline" data-switch="login">Back to sign in</button></p>
-      </form>
-
-      <form id="reset-form" class="auth-form" novalidate hidden>
-        <label>New password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
-        <p class="form-error" role="alert"></p>
-        <button class="primary-btn" type="submit">Save new password</button>
-      </form>
-
-      <form id="profile-form" class="auth-form" novalidate hidden>
-        <label>City <input type="text" name="city" autocomplete="address-level2" maxlength="60" required></label>
-        <label>Country <select name="country" data-countries required></select></label>
-        <p class="fine-print">Others only ever see your city and country.</p>
-        <p class="form-error" role="alert"></p>
-        <button class="primary-btn" type="submit">Save</button>
-      </form>
-
-      <div id="sent-panel" class="auth-form" hidden>
-        <p class="sent-message" id="sent-message" aria-live="polite"></p>
-        <button class="primary-btn" type="button" data-close>Back to the shore</button>
+    <section class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="place-text">
+      <p id="place-text"></p>
+      <div class="form-actions centred">
+        <button class="action" type="button" id="place-ok">That&rsquo;s fine</button>
+        <button class="link" type="button" id="place-hide">Hide my city</button>
       </div>
     </section>
   </div>
@@ -248,11 +147,17 @@
     <div class="veil" data-close></div>
     <section class="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
       <p id="confirm-text"></p>
-      <div class="confirm-actions">
-        <button class="primary-btn small" type="button" id="confirm-yes">Yes</button>
-        <button class="ghost-btn small" type="button" data-close>Cancel</button>
+      <div class="form-actions centred">
+        <button class="action" type="button" id="confirm-yes">Yes</button>
+        <button class="link" type="button" id="confirm-no" data-close>Cancel</button>
       </div>
     </section>
+  </div>
+
+  <!-- Cloudflare Turnstile, shown only if it needs a click -->
+  <div id="turnstile" class="turnstile" hidden>
+    <p>One moment, checking this browser&hellip;</p>
+    <div class="turnstile-slot"></div>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

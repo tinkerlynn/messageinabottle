@@ -1,0 +1,42 @@
+# Supabase settings for Message in a Bottle.
+# Secrets are read from environment variables, never written here.
+# Push to the hosted project with `supabase config push`, or set the same
+# things by hand in the dashboard (see README).
+
+project_id = "messageinabottle"
+
+[auth]
+# Where Google sends people back to. Add your Vercel domain(s).
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/"]
+# Every browser gets its own anonymous shelf, with no sign-up.
+enable_anonymous_sign_ins = true
+# Lets an anonymous shelf add Google later (linkIdentity).
+enable_manual_linking = true
+enable_signup = true
+# Sessions last as long as the cookie (refresh tokens don't expire on their own).
+jwt_expiry = 3600
+
+[auth.rate_limit]
+# New anonymous shelves per hour, per IP address.
+anonymous_users = 30
+
+[auth.captcha]
+enabled = true
+provider = "turnstile"
+secret = "env(SUPABASE_AUTH_CAPTCHA_SECRET)"
+
+[auth.external.google]
+enabled = true
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+skip_nonce_check = false
+
+[auth.email]
+# No email sign-in: Google is the only way to save a shelf.
+enable_signup = false
+
+[functions.api]
+# The function checks each caller's session itself, and must answer
+# browser preflight requests, which carry no token.
+verify_jwt = false

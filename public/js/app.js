@@ -1,5 +1,5 @@
-import { api, beacon, countWords, localDay, TZ } from './api.js';
-import { signIn, signOut, setSession, requestPasswordReset, updatePassword, consumeEmailLink } from './auth.js';
+import { api, beacon, countWords, localDay } from './api.js';
+import { startSession, linkGoogle, signInWithGoogle, signOut, saveMergeTicket, takeMergeTicket } from './auth.js';
 import { paintScene, layoutSea, centredBottle, miniBottle, el } from './scene.js';
 import { startAudio, setMuted, isMuted, corkPop } from './audio.js';
 
@@ -7,17 +7,16 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const wait = (ms) => new Promise((r) => setTimeout(r, reduceMotion.matches ? Math.min(ms, 60) : ms));
 const MAX_WORDS = 200;
+const SOMEWHERE = 'Somewhere out there';
 
 const state = {
-  user: null,
+  account: null,   // { anonymous, city, country, hideCity, placeSeen }
   server: { opened: false, wrote: false },
   day: localDay(),
   sea: [],
   reading: null,   // the bottle in the reader's hands
   decided: false,  // whether they chose keep or return
   busy: false,
-  afterAuth: null, // what to do once signed in (e.g. keep the bottle)
-  authContext: 'default',
 };
 
 // ---------- small helpers ----------
@@ -51,33 +50,14 @@ function make(tag, props = {}, ...children) {
 }
 
 // ---------- daily limits ----------
-// Guests are tracked in the browser; the server keeps a backstop.
-// Accounts are counted on the server.
-
-function guestUsage() {
-  try {
-    const u = JSON.parse(localStorage.getItem('mib_day') || '{}');
-    if (u.day === localDay()) return u;
-  } catch {
-    /* ignore */
-  }
-  return { day: localDay(), opened: false, wrote: false };
-}
+// Counted on the server, per shelf, resetting at local midnight.
 
 function markUsed(key) {
   state.server[key] = true;
-  if (!state.user) {
-    const u = guestUsage();
-    u[key] = true;
-    localStorage.setItem('mib_day', JSON.stringify(u));
-  }
   renderToday();
 }
 
-function used(key) {
-  if (state.user) return state.server[key];
-  return Boolean(guestUsage()[key] || state.server[key]);
-}
+const used = (key) => state.server[key];
 
 function renderToday() {
   const opened = used('opened');
@@ -154,9 +134,10 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-function confirmBox(message, yesLabel = 'Yes') {
+function confirmBox(message, yesLabel = 'Yes', noLabel = 'Cancel') {
   return new Promise((resolve) => {
     $('#confirm-text').textContent = message;
+    $('#confirm-no').textContent = noLabel;
     const yes = $('#confirm-yes');
     yes.textContent = yesLabel;
     const done = (answer) => {
@@ -216,6 +197,10 @@ async function pickBottle(bottle, node) {
     return;
   }
   state.busy = true;
+  if (!(await ensurePlaceSeen())) {
+    state.busy = false;
+    return;
+  }
   node.classList.add('lifting');
   try {
     const { bottle: b } = await api(`/bottles/${bottle.id}/fish`, { method: 'POST' });
@@ -231,6 +216,7 @@ async function pickBottle(bottle, node) {
       node.classList.remove('lifting');
     }
     if (err.code === 'limit') markUsed('opened');
+    if (err.code === 'place') state.account.placeSeen = false;
   } finally {
     state.busy = false;
   }
@@ -317,15 +303,12 @@ function leaveReader() {
 async function keepBottle() {
   const b = state.reading;
   if (!b) return;
-  if (!state.user) {
-    openAuth('signup', { context: 'keep', then: keepBottle });
-    return;
-  }
   try {
-    await api(`/bottles/${b.id}/keep`, { method: 'POST' });
+    const res = await api(`/bottles/${b.id}/keep`, { method: 'POST' });
     state.decided = true;
     leaveReader();
-    toast('Kept. It’s waiting on your shelf.');
+    if (res.suggestGoogle) setTimeout(suggestGoogle, 900);
+    else toast('Kept. It’s waiting on your shelf.');
   } catch (err) {
     toast(err.message);
     if (err.code === 'not-yours') {
@@ -348,10 +331,18 @@ closers.reader = returnBottle; // closing without choosing returns it
 $('#keep-btn').addEventListener('click', keepBottle);
 $('#return-btn').addEventListener('click', returnBottle);
 
-$('#reply-btn').addEventListener('click', () => {
-  $('#reply-form').hidden = false;
-  $('#reply-btn').hidden = true;
-  $('#reply-input').focus();
+// While replying, the reply form holds the one clear action.
+function showReplyForm(open) {
+  $('#reply-form').hidden = !open;
+  $('#reader-actions').hidden = open;
+  if (open) $('#reply-input').focus();
+  else renderReaderReply();
+}
+
+$('#reply-btn').addEventListener('click', () => showReplyForm(true));
+$('#reply-cancel').addEventListener('click', () => {
+  showReplyForm(false);
+  $('#reply-btn').focus();
 });
 
 const updateReplyCounter = bindCounter($('#reply-input'), $('#reply-count'), $('#reply-send'));
@@ -366,8 +357,7 @@ $('#reply-form').addEventListener('submit', async (e) => {
   try {
     const { bottle } = await api(`/bottles/${b.id}/reply`, { method: 'POST', body: { body: $('#reply-input').value } });
     b.reply = bottle.reply;
-    $('#reply-form').hidden = true;
-    renderReaderReply();
+    showReplyForm(false);
     toast('Your reply is on its way across the water.');
   } catch (err) {
     $('#reply-error').textContent = err.message;
@@ -399,12 +389,13 @@ window.addEventListener('pagehide', () => {
 
 const updateLetterCounter = bindCounter($('#letter-input'), $('#letter-count'), $('#cast-btn'));
 
-function openWriter() {
+async function openWriter() {
   startAudio();
   if (used('wrote')) {
     toast('You’ve sent today’s bottle. You can write another after midnight.');
     return;
   }
+  if (!(await ensurePlaceSeen())) return;
   const stage = $('#writer .writer-stage');
   stage.classList.remove('rolling', 'casting');
   $('#writer-error').textContent = '';
@@ -413,7 +404,6 @@ function openWriter() {
 }
 
 $('#write-btn').addEventListener('click', openWriter);
-$('#writer-signup').addEventListener('click', () => openAuth('signup', { context: 'write' }));
 
 $('#writer-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -439,205 +429,134 @@ $('#writer-form').addEventListener('submit', async (e) => {
   } catch (err) {
     $('#writer-error').textContent = err.message;
     if (err.code === 'limit') markUsed('wrote');
+    if (err.code === 'place') state.account.placeSeen = false;
     cast.disabled = false;
   }
 });
 
-// ---------- accounts ----------
+// ---------- you, your place and your shelf's safety ----------
 
-function fillCountries() {
-  const names = new Set();
-  try {
-    const dn = new Intl.DisplayNames(['en'], { type: 'region' });
-    const A = 65;
-    for (let i = 0; i < 26; i++) {
-      for (let j = 0; j < 26; j++) {
-        const code = String.fromCharCode(A + i, A + j);
-        let name;
-        try {
-          name = dn.of(code);
-        } catch {
-          continue;
-        }
-        if (!name || name === code || /unknown|pseudo|outlying|european union|eurozone|united nations|world/i.test(name)) continue;
-        names.add(name);
-      }
-    }
-  } catch {
-    /* very old browser */
-  }
-  const sorted = [...names].sort((a, b) => a.localeCompare(b));
-  let guess = null;
-  try {
-    const region = new Intl.Locale(navigator.language).maximize().region;
-    guess = region && new Intl.DisplayNames(['en'], { type: 'region' }).of(region);
-  } catch {
-    /* no guess */
-  }
-  document.querySelectorAll('select[data-countries]').forEach((select) => {
-    select.append(make('option', { value: '', text: 'Choose your country' }));
-    for (const n of sorted) select.append(make('option', { value: n, text: n }));
-    if (guess && names.has(guess)) select.value = guess;
-  });
+const placeText = (a) => (a.country ? (a.city && !a.hideCity ? `${a.city}, ${a.country}` : a.country) : SOMEWHERE);
+
+function renderAccount() {
+  const a = state.account;
+  if (!a) return;
+  $('#shelf-where').textContent = placeText(a);
+  const hideBtn = $('#hide-city-btn');
+  hideBtn.hidden = !a.city;
+  hideBtn.textContent = a.hideCity ? 'Show my city' : 'Hide my city';
+  $('#account-note').textContent = a.anonymous
+    ? 'Your shelf lives on this device. Add Google to keep it safe.'
+    : 'Your shelf is saved with Google, so it’s there on any device.';
+  $('#google-btn').hidden = !a.anonymous;
+  $('#signout-btn').hidden = a.anonymous;
 }
-
-const CONTEXTS = {
-  keep: 'To keep a bottle, you’ll need a little shelf of your own. We’ll hold this one for you while you sign up.',
-  write: 'With a shelf, you can see where your bottles travel and read the replies they bring back.',
-  forgot: 'Tell us your email and we’ll send you a link to choose a new password.',
-  reset: 'Choose a new password for your shelf.',
-  profile: 'One last thing: where are you writing from? Others only ever see your city and country.',
-  default: 'Keep the letters you find, and follow the ones you send.',
-};
-
-const MODES = {
-  signup: { form: '#signup-form', title: 'A shelf of your own' },
-  login: { form: '#login-form', title: 'Welcome back' },
-  forgot: { form: '#forgot-form', title: 'Forgotten your password?' },
-  reset: { form: '#reset-form', title: 'A new password' },
-  profile: { form: '#profile-form', title: 'Where are you writing from?' },
-  sent: { form: '#sent-panel', title: 'Check your email' },
-};
-
-function showAuthMode(mode, context) {
-  for (const [name, m] of Object.entries(MODES)) $(m.form).hidden = name !== mode;
-  $('#auth-title').textContent = MODES[mode].title;
-  if (context || mode in CONTEXTS) $('#auth-context').textContent = CONTEXTS[context || mode] || CONTEXTS.default;
-  $('#auth-context').hidden = mode === 'sent';
-  const form = $(MODES[mode].form);
-  const err = form.querySelector('.form-error');
-  if (err) err.textContent = '';
-  setTimeout(() => form.querySelector('input, button')?.focus(), 60);
-}
-
-function openAuth(mode, { context = 'default', then = null } = {}) {
-  state.afterAuth = then;
-  state.authContext = context;
-  openOverlay('auth');
-  showAuthMode(mode, context);
-}
-
-closers.auth = () => {
-  state.afterAuth = null;
-  closeOverlay('auth');
-};
-
-document.querySelectorAll('[data-switch]').forEach((b) =>
-  b.addEventListener('click', () => showAuthMode(b.dataset.switch, b.dataset.switch === 'signup' ? state.authContext : null)));
-
-function showSent(message) {
-  $('#sent-message').textContent = message;
-  showAuthMode('sent');
-}
-
-async function afterSignIn(greeting) {
-  await refreshMe();
-  closeOverlay('auth');
-  const then = state.afterAuth;
-  state.afterAuth = null;
-  if (then) await then();
-  else if (greeting) toast(greeting);
-}
-
-/** Wraps a form submit with validation, a busy button and error display. */
-function onSubmit(selector, handler) {
-  $(selector).addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.currentTarget;
-    const err = f.querySelector('.form-error');
-    const btn = f.querySelector('[type=submit]');
-    btn.disabled = true;
-    err.textContent = '';
-    try {
-      await handler(f, Object.fromEntries(new FormData(f)), (msg) => {
-        throw Object.assign(new Error(msg), { user: true });
-      });
-    } catch (e2) {
-      err.textContent = e2.message;
-    } finally {
-      btn.disabled = false;
-    }
-  });
-}
-
-onSubmit('#signup-form', async (f, data, invalid) => {
-  if (!f.email.checkValidity() || !data.email) invalid('Please enter a valid email.');
-  if (data.password.length < 8) invalid('Passwords need at least 8 characters.');
-  if (!data.city.trim()) invalid('Please enter your city.');
-  if (!data.country) invalid('Please choose your country.');
-  const keeping = state.authContext === 'keep' && state.reading ? state.reading.id : null;
-  const res = await api('/signup', {
-    method: 'POST',
-    body: { ...data, tz: TZ, pendingBottle: keeping, redirectTo: `${location.origin}/` },
-  });
-  f.reset();
-  if (res.session) {
-    setSession(res.session);
-    await afterSignIn('Welcome. Your shelf is ready.');
-    return;
-  }
-  // Email confirmation is on: the bottle waits for them.
-  state.afterAuth = null;
-  showSent(keeping
-    ? `We’ve sent a link to ${data.email}. Open it to finish making your shelf. We’ll keep this bottle safe for you for two days, and it will be waiting on your shelf.`
-    : `We’ve sent a link to ${data.email}. Open it to finish making your shelf.`);
-  if (keeping) {
-    state.decided = true;
-    state.reading = null;
-    closeOverlay('reader');
-  }
-});
-
-onSubmit('#login-form', async (f, data, invalid) => {
-  if (!data.email || !data.password) invalid('Please enter your email and password.');
-  await signIn(data.email, data.password);
-  api('/timezone', { method: 'POST', body: { tz: TZ } }).catch(() => {});
-  f.reset();
-  await afterSignIn('Welcome back to the shore.');
-});
-
-onSubmit('#forgot-form', async (f, data, invalid) => {
-  if (!f.email.checkValidity() || !data.email) invalid('Please enter a valid email.');
-  await requestPasswordReset(data.email);
-  f.reset();
-  showSent('If that email has a shelf, a link to choose a new password is on its way.');
-});
-
-onSubmit('#reset-form', async (f, data, invalid) => {
-  if (data.password.length < 8) invalid('Passwords need at least 8 characters.');
-  await updatePassword(data.password);
-  f.reset();
-  await afterSignIn('Your new password is saved.');
-});
-
-onSubmit('#profile-form', async (f, data, invalid) => {
-  if (!data.city.trim()) invalid('Please enter your city.');
-  if (!data.country) invalid('Please choose your country.');
-  await api('/profile', { method: 'POST', body: { ...data, tz: TZ } });
-  await afterSignIn('Your shelf is ready.');
-});
-
-function renderAuthUI() {
-  const signedIn = Boolean(state.user);
-  $('#shelf-btn').hidden = !signedIn;
-  $('#signin-btn').hidden = signedIn;
-  document.querySelectorAll('[data-guest-only]').forEach((n) => (n.hidden = signedIn));
-}
-
-$('#signin-btn').addEventListener('click', () => openAuth('login'));
 
 async function refreshMe() {
   try {
     const me = await api('/me');
-    state.user = me.user && me.user.city ? me.user : null;
+    state.account = me.account;
     state.server = { opened: me.usage.opened, wrote: me.usage.wrote };
-    if (me.needsProfile && !stack.some((s) => s.ov.id === 'auth')) openAuth('profile', { context: 'profile' });
-    if (me.justKept) toast('The bottle you found is waiting on your shelf.');
   } catch {
     /* offline: keep what we have */
   }
-  renderAuthUI();
+  renderAccount();
   renderToday();
+}
+
+/**
+ * Before the first bottle is opened or written, say how they'll appear to
+ * others, with the choice to show their country only. Resolves false if
+ * they close it without choosing.
+ */
+function ensurePlaceSeen() {
+  const a = state.account;
+  if (!a || a.placeSeen) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const full = a.country ? (a.city ? `${a.city}, ${a.country}` : a.country) : null;
+    $('#place-text').textContent = full ? `Others may see you’re in ${full}.` : `Others will see you as “${SOMEWHERE}”.`;
+    $('#place-hide').hidden = !a.city;
+    const done = async (answer, hideCity) => {
+      $('#place-ok').onclick = null;
+      $('#place-hide').onclick = null;
+      closers.place = null;
+      closeOverlay('place');
+      if (!answer) return resolve(false);
+      try {
+        const r = await api('/privacy', { method: 'POST', body: { hideCity } });
+        state.account = r.account;
+        renderAccount();
+        resolve(true);
+      } catch (err) {
+        toast(err.message);
+        resolve(false);
+      }
+    };
+    $('#place-ok').onclick = () => done(true, false);
+    $('#place-hide').onclick = () => done(true, true);
+    closers.place = () => done(false);
+    openOverlay('place', $('#place-ok'));
+  });
+}
+
+$('#hide-city-btn').addEventListener('click', async () => {
+  const hide = !state.account.hideCity;
+  if (hide && !(await confirmBox('Hide your city? Others will see only your country, on bottles you’ve already opened or answered too.', 'Hide my city'))) return;
+  try {
+    const r = await api('/privacy', { method: 'POST', body: { hideCity: hide } });
+    state.account = r.account;
+    renderAccount();
+    toast(hide ? 'Others will see only your country now.' : 'Others will see your city on what you open and write from now on.');
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+async function addGoogle() {
+  try {
+    await linkGoogle();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+$('#google-btn').addEventListener('click', addGoogle);
+
+async function suggestGoogle() {
+  if (await confirmBox('Kept. Your shelf lives on this device. Add Google to keep it safe.', 'Continue with Google', 'Not now')) addGoogle();
+}
+
+/** What to say, or do, after coming back from Google. */
+async function afterGoogle(back) {
+  if (!back) return;
+  if (back.ok && back.kind === 'link') {
+    toast('Google added. Your shelf is safe now.');
+  } else if (back.ok) {
+    const ticket = takeMergeTicket();
+    if (!ticket) {
+      toast('Welcome back to your shelf.');
+      return;
+    }
+    try {
+      const r = await api('/merge/finish', { method: 'POST', body: { ticket } });
+      toast(r.moved ? 'This device’s bottles are on your shelf now.' : 'Welcome back to your shelf.');
+      await refreshMe();
+    } catch (err) {
+      toast(err.message);
+    }
+  } else if (back.kind === 'link' && (back.error === 'identity_already_exists' || /already linked/i.test(back.message || ''))) {
+    // That Google account already has a shelf: sign in to it, and bring this device's bottles along.
+    if (!(await confirmBox('That Google account already has a shelf. Bring this device’s bottles to it?', 'Bring them over', 'Not now'))) return;
+    try {
+      const { ticket } = await api('/merge/start', { method: 'POST' });
+      saveMergeTicket(ticket);
+      signInWithGoogle();
+    } catch (err) {
+      toast(err.message);
+    }
+  } else {
+    toast('Google didn’t finish. Your shelf is still right here.');
+  }
 }
 
 // ---------- shelves ----------
@@ -662,8 +581,7 @@ $('.tabs').addEventListener('keydown', (e) => {
 });
 
 async function openShelf() {
-  if (!state.user) return openAuth('login');
-  $('#shelf-where').textContent = `${state.user.city}, ${state.user.country}`;
+  renderAccount();
   selectTab('collected');
   $('#panel-collected').replaceChildren(make('p', { class: 'empty', text: 'Dusting the shelf…' }));
   $('#panel-written').replaceChildren();
@@ -676,7 +594,7 @@ $('#shelf-btn').addEventListener('click', openShelf);
 function replyForm(bottleId, onSent) {
   const textarea = make('textarea', { rows: 4, placeholder: 'Dear stranger…', 'aria-label': 'Your reply' });
   const counter = make('span', { class: 'word-count' });
-  const send = make('button', { class: 'primary-btn small', type: 'submit', text: 'Send reply' });
+  const send = make('button', { class: 'action', type: 'submit', text: 'Send reply' });
   const error = make('p', { class: 'form-error', role: 'alert' });
   const form = make('form', { class: 'reply-form' },
     textarea,
@@ -736,7 +654,7 @@ function collectedCard(b) {
       replyArea.append(make('p', { class: 'my-reply-label', text: `Your reply · ${formatDate(reply.at)}` }),
         make('p', { class: 'my-reply-body', text: reply.body }));
     } else {
-      const open = make('button', { class: 'ghost-btn small', type: 'button', text: 'Reply' });
+      const open = make('button', { class: 'link', type: 'button', text: 'Reply' });
       open.addEventListener('click', () => {
         const form = replyForm(b.id, (r) => renderReply(r));
         open.replaceWith(form);
@@ -747,7 +665,7 @@ function collectedCard(b) {
   };
   renderReply(b.reply);
 
-  const letGo = make('button', { class: 'ghost-btn small', type: 'button', text: 'Let go' });
+  const letGo = make('button', { class: 'link', type: 'button', text: 'Let go' });
   letGo.addEventListener('click', async () => {
     if (!(await confirmBox('Let this bottle drift back out to sea? Someone else may find it.', 'Let go'))) return;
     try {
@@ -763,7 +681,7 @@ function collectedCard(b) {
       toast(err.message);
     }
   });
-  const report = make('button', { class: 'text-btn', type: 'button', text: 'Report' });
+  const report = make('button', { class: 'link', type: 'button', text: 'Report' });
   report.addEventListener('click', async () => {
     if (!(await confirmBox('Report this letter? It will leave your shelf.', 'Report'))) return;
     try {
@@ -788,7 +706,7 @@ async function loadWritten() {
     const { bottles } = await api('/shelf/written');
     panel.replaceChildren();
     if (!bottles.length) {
-      panel.append(make('p', { class: 'empty', text: 'Bottles you send while signed in will be listed here, with everywhere they travel.' }));
+      panel.append(make('p', { class: 'empty', text: 'Bottles you send will be listed here, with everywhere they travel.' }));
       return;
     }
     for (const b of bottles) panel.append(writtenCard(b));
@@ -813,7 +731,7 @@ function writtenCard(b) {
 
   const replies = b.replies.length
     ? make('div', { class: 'replies' }, ...b.replies.map((r) => {
-      const report = make('button', { class: 'text-btn', type: 'button', text: 'Report' });
+      const report = make('button', { class: 'link', type: 'button', text: 'Report' });
       const item = make('article', { class: 'reply' },
         make('p', { class: 'reply-meta', text: `${r.where} · ${formatDate(r.at)}` }),
         make('p', { class: 'reply-body', text: r.body }),
@@ -840,12 +758,9 @@ function writtenCard(b) {
 }
 
 $('#signout-btn').addEventListener('click', async () => {
+  if (!(await confirmBox('Sign out? This device will start a fresh shelf. Your saved one stays with Google.', 'Sign out'))) return;
   await signOut();
-  state.user = null;
-  closeOverlay('shelf');
-  await refreshMe();
-  loadSea();
-  toast('Signed out. The sea will be here when you return.');
+  location.reload();
 });
 
 // ---------- sound ----------
@@ -854,8 +769,7 @@ function renderMute() {
   const m = isMuted();
   const b = $('#mute-btn');
   b.setAttribute('aria-pressed', String(m));
-  b.setAttribute('aria-label', m ? 'Unmute sound' : 'Mute sound');
-  b.classList.toggle('muted', m);
+  b.textContent = m ? 'Sound on' : 'Sound off';
 }
 
 $('#mute-btn').addEventListener('click', () => {
@@ -885,13 +799,15 @@ setInterval(async () => {
 }, 60 * 1000);
 
 paintScene(svg);
-fillCountries();
 renderMute();
 renderToday();
-const link = consumeEmailLink();
+let back = null;
+try {
+  back = await startSession();
+} catch (err) {
+  toast(err.message);
+}
 await refreshMe();
-if (link.error) toast('That link has expired or was already used. Please try again.');
-else if (link.type === 'recovery') openAuth('reset', { context: 'reset' });
-else if (link.type === 'signup' && state.user) toast('Your email is confirmed. Welcome to the shore.');
 await loadSea();
 document.body.classList.add('ready');
+afterGoogle(back);

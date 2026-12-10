@@ -1,27 +1,18 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { accessToken } from './auth.js';
+import { accessToken, whereHeader } from './auth.js';
 
 export const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 const BASE = `${SUPABASE_URL}/functions/v1/api`;
 
-/** An anonymous id for this browser, so guests can't fish their own bottles. */
-function guestId() {
-  let id = localStorage.getItem('mib_guest');
-  if (!/^[a-f0-9]{32}$/.test(id || '')) {
-    id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-    localStorage.setItem('mib_guest', id);
-  }
-  return id;
-}
-
 async function headers() {
   const token = await accessToken();
+  const where = whereHeader();
   return {
     apikey: SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${token || SUPABASE_ANON_KEY}`,
+    Authorization: `Bearer ${token}`,
     'Content-Type': 'application/json',
-    'X-Guest-Id': guestId(),
     'X-Timezone': TZ,
+    ...(where ? { 'X-Where': where } : {}),
   };
 }
 
