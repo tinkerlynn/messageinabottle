@@ -275,8 +275,8 @@ export function layoutSea(svg, bottles, onPick) {
   const vis = visibleBox(svg);
   const narrow = vis.w < 760;
   const count = Math.min(bottles.length, narrow ? 5 : 7);
-  const x0 = vis.x + (narrow ? 50 : 90);
-  const x1 = vis.x + vis.w - (narrow ? 50 : 90);
+  const x0 = vis.x + (narrow ? 78 : 100);
+  const x1 = vis.x + vis.w - (narrow ? 78 : 100);
   const yTop = Math.max(VIEW.horizon + 70, vis.y + 150);
   const y0 = Math.min(yTop, VIEW.shore - 160);
   const y1 = VIEW.shore - 85;
