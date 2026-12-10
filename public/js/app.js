@@ -346,10 +346,18 @@ closers.reader = returnBottle; // closing without choosing returns it
 $('#keep-btn').addEventListener('click', keepBottle);
 $('#return-btn').addEventListener('click', returnBottle);
 
-$('#reply-btn').addEventListener('click', () => {
-  $('#reply-form').hidden = false;
-  $('#reply-btn').hidden = true;
-  $('#reply-input').focus();
+// While replying, the reply form holds the one clear action.
+function showReplyForm(open) {
+  $('#reply-form').hidden = !open;
+  $('#reader-actions').hidden = open;
+  if (open) $('#reply-input').focus();
+  else renderReaderReply();
+}
+
+$('#reply-btn').addEventListener('click', () => showReplyForm(true));
+$('#reply-cancel').addEventListener('click', () => {
+  showReplyForm(false);
+  $('#reply-btn').focus();
 });
 
 const updateReplyCounter = bindCounter($('#reply-input'), $('#reply-count'), $('#reply-send'));
@@ -364,8 +372,7 @@ $('#reply-form').addEventListener('submit', async (e) => {
   try {
     const { bottle } = await api(`/api/bottles/${b.id}/reply`, { method: 'POST', body: { body: $('#reply-input').value } });
     b.reply = bottle.reply;
-    $('#reply-form').hidden = true;
-    renderReaderReply();
+    showReplyForm(false);
     toast('Your reply is on its way across the water.');
   } catch (err) {
     $('#reply-error').textContent = err.message;
@@ -616,7 +623,7 @@ $('#shelf-btn').addEventListener('click', openShelf);
 function replyForm(bottleId, onSent) {
   const textarea = make('textarea', { rows: 4, placeholder: 'Dear stranger…', 'aria-label': 'Your reply' });
   const counter = make('span', { class: 'word-count' });
-  const send = make('button', { class: 'primary-btn small', type: 'submit', text: 'Send reply' });
+  const send = make('button', { class: 'action', type: 'submit', text: 'Send reply' });
   const error = make('p', { class: 'form-error', role: 'alert' });
   const form = make('form', { class: 'reply-form' },
     textarea,
@@ -676,7 +683,7 @@ function collectedCard(b) {
       replyArea.append(make('p', { class: 'my-reply-label', text: `Your reply · ${formatDate(reply.at)}` }),
         make('p', { class: 'my-reply-body', text: reply.body }));
     } else {
-      const open = make('button', { class: 'ghost-btn small', type: 'button', text: 'Reply' });
+      const open = make('button', { class: 'link', type: 'button', text: 'Reply' });
       open.addEventListener('click', () => {
         const form = replyForm(b.id, (r) => renderReply(r));
         open.replaceWith(form);
@@ -687,7 +694,7 @@ function collectedCard(b) {
   };
   renderReply(b.reply);
 
-  const letGo = make('button', { class: 'ghost-btn small', type: 'button', text: 'Let go' });
+  const letGo = make('button', { class: 'link', type: 'button', text: 'Let go' });
   letGo.addEventListener('click', async () => {
     if (!(await confirmBox('Let this bottle drift back out to sea? Someone else may find it.', 'Let go'))) return;
     try {
@@ -703,7 +710,7 @@ function collectedCard(b) {
       toast(err.message);
     }
   });
-  const report = make('button', { class: 'text-btn', type: 'button', text: 'Report' });
+  const report = make('button', { class: 'link', type: 'button', text: 'Report' });
   report.addEventListener('click', async () => {
     if (!(await confirmBox('Report this letter? It will leave your shelf.', 'Report'))) return;
     try {
@@ -753,7 +760,7 @@ function writtenCard(b) {
 
   const replies = b.replies.length
     ? make('div', { class: 'replies' }, ...b.replies.map((r) => {
-      const report = make('button', { class: 'text-btn', type: 'button', text: 'Report' });
+      const report = make('button', { class: 'link', type: 'button', text: 'Report' });
       const item = make('article', { class: 'reply' },
         make('p', { class: 'reply-meta', text: `${r.where} · ${formatDate(r.at)}` }),
         make('p', { class: 'reply-body', text: r.body }),
@@ -794,8 +801,7 @@ function renderMute() {
   const m = isMuted();
   const b = $('#mute-btn');
   b.setAttribute('aria-pressed', String(m));
-  b.setAttribute('aria-label', m ? 'Unmute sound' : 'Mute sound');
-  b.classList.toggle('muted', m);
+  b.textContent = m ? 'Sound on' : 'Sound off';
 }
 
 $('#mute-btn').addEventListener('click', () => {
